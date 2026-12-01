@@ -9,7 +9,7 @@
   'use strict';
 
   const SOURCES = ['api/productos.php', 'api/cache/productos.json'];
-  const SCRIPTS = ['catalogo.js?v=10', 'carrito.js?v=7'];
+  const SCRIPTS = ['catalogo.js?v=10', 'carrito.js?v=8'];
 
   // Categorías del sistema → id corto del catálogo (lo usan los enlaces ?categoria=… de merchandising.html)
   // y orden en que se muestran. Una categoría nueva toma un id a partir de su nombre y va al final.

@@ -193,7 +193,7 @@
              <div class="cv-sent-actions"><button type="button" class="cv-btn cv-btn-primary" data-clear-done>Ya la envié, vaciar carrito</button>
              <button type="button" class="cv-btn cv-btn-ghost" data-step="cart">Volver al carrito</button></div>`
           : `<strong>Recibimos tu solicitud${r.numero ? ` ${esc(r.numero)}` : ''}</strong>
-             <p>Te enviaremos la cotización al ${esc(r.telefono || 'contacto que nos dejaste')} en menos de 24 horas.</p>
+             <p>En promedio, te enviamos la cotización al ${esc(r.telefono || 'contacto que nos dejaste')} en 1 hora.</p>
              <p>¿Quieres contarnos más (logo, fecha de entrega, técnica)? <a href="${esc(waUrl(`Hola VANYS 👋 Envié la solicitud de cotización${r.numero ? ' ' + r.numero : ''} desde el catálogo y quiero agregar: `))}" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>.</p>
              <div class="cv-sent-actions"><button type="button" class="cv-btn cv-btn-primary" data-cart-close>Seguir viendo productos</button></div>`}
       </div>`;
