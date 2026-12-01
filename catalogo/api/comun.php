@@ -69,6 +69,15 @@ function getSystem(array $cfg, string $path, array $query, int $timeout = 25): a
     return $json['data'] ?? [];
 }
 
+/** Pedido mínimo de un producto (min_order_quantity del sistema): entero de 2 a 1 000 000, o null si no
+    tiene (null, vacío o 1 = sin mínimo). */
+function orderMin($v): ?int {
+    if (is_string($v)) $v = trim($v);
+    if (!is_int($v) && !(is_string($v) && ctype_digit($v))) return null;
+    $n = (int)$v;
+    return $n > 1 ? min($n, 1000000) : null;
+}
+
 function cacheDir(): string {
     $dir = __DIR__ . '/cache';
     if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) fail(500, 'No se pudo crear api/cache.');

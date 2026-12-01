@@ -13,6 +13,8 @@ $ttl = max(60, (int)($cfg['ttl'] ?? 600));
 cachedJson($cfg, 'productos', $ttl, 120, function () use ($cfg): array {
     // Proveedores cuyos colores se leyeron de la foto (la ficha lo avisa). El nombre del proveedor no se publica.
     $photoSuppliers = array_map('mb_strtolower', (array)($cfg['colors_from_photo_suppliers'] ?? []));
+    // SKU que no se muestran en la web aunque sigan activos en el sistema (por ejemplo, el cobro de envío).
+    $hidden = array_map(fn($s) => strtoupper(trim((string)$s)), (array)($cfg['skus_ocultos'] ?? ['DELIVERY']));
     $products = [];
     $seen = [];
     $page = 1;
@@ -25,7 +27,7 @@ cachedJson($cfg, 'productos', $ttl, 120, function () use ($cfg): array {
         ]);
         foreach ($data['data'] ?? [] as $p) {
             $sku = strtoupper((string)($p['sku'] ?? ''));
-            if ($sku === '' || isset($seen[$sku])) continue;
+            if ($sku === '' || isset($seen[$sku]) || in_array($sku, $hidden, true)) continue;
             $seen[$sku] = true;
             $fromPhoto = false;
             $codes = [];
@@ -41,6 +43,8 @@ cachedJson($cfg, 'productos', $ttl, 120, function () use ($cfg): array {
                 'price_hundred' => $p['price_hundred'] ?? null,
                 'price_half_thousand' => $p['price_half_thousand'] ?? null,
                 'price_thousand' => $p['price_thousand'] ?? null,
+                'min_qty' => orderMin($p['min_order_quantity'] ?? null), // pedido mínimo, o null
+
                 'category' => $p['category'] ?? null,
                 'subcategory' => $p['subcategory'] ?? null,
                 'colors' => $p['colors'] ?? [],
@@ -53,5 +57,6 @@ cachedJson($cfg, 'productos', $ttl, 120, function () use ($cfg): array {
         $page++;
     } while ($page <= $totalPages && $page <= 100);
 
-    return ['success' => true, 'generated' => gmdate('c'), 'source' => 'sistema', 'products' => $products];
+    // search_api: el catálogo pide el texto a api/buscar.php en vez de buscar solo en el navegador.
+    return ['success' => true, 'generated' => gmdate('c'), 'source' => 'sistema', 'search_api' => !empty($cfg['busqueda_api']), 'products' => $products];
 });

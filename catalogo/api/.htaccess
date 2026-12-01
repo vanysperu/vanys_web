@@ -1,4 +1,4 @@
-# Desde el navegador solo se usan productos.php, anuncios.php y cotizar.php (y la copia cache/productos.json).
+# Desde el navegador solo se usan productos.php, anuncios.php, buscar.php y cotizar.php (y la copia cache/productos.json).
 # config.php (API key), comun.php, los bloqueos y los límites por conexión no se listan ni se abren.
 Options -Indexes
 

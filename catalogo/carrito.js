@@ -24,7 +24,11 @@
     read() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch (e) { return []; } },
     write(list) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch (e) { /* modo privado */ } },
   };
-  const clampQty = (n) => Math.max(1, Math.min(MAX_QTY, parseInt(n, 10) || 1));
+  // Pedido mínimo (p.minQty): ninguna línea queda por debajo. Si el cliente escribe menos, o el producto
+  // tiene ahora un mínimo mayor que la cantidad guardada, se sube al mínimo y la línea lo avisa (raised).
+  const minOf = (p) => (p && p.minQty) || 1;
+  const clampQty = (n, min = 1) => Math.max(min, Math.min(MAX_QTY, parseInt(n, 10) || min));
+  const raised = new WeakSet();
   // Ubica la variante por código y color (por si el catálogo se regeneró y cambió el orden).
   function resolve(it) {
     const p = byId.get(it && it.id);
@@ -32,7 +36,9 @@
     let vi = p.variants.findIndex((v) => (v.code || null) === (it.code || null) && (v.color || null) === (it.color || null));
     if (vi < 0 && Number.isInteger(it.vi) && p.variants[it.vi]) vi = it.vi;
     if (vi < 0) return null;
-    return { id: p.id, vi, code: p.variants[vi].code, color: p.variants[vi].color, qty: clampQty(it.qty) };
+    const line = { id: p.id, vi, code: p.variants[vi].code, color: p.variants[vi].color, qty: clampQty(it.qty, minOf(p)) };
+    if ((parseInt(it.qty, 10) || 0) < minOf(p)) raised.add(line);
+    return line;
   }
   let items = storage.read().map(resolve).filter(Boolean);
   const save = () => { storage.write(items); renderCount(); };
@@ -58,12 +64,13 @@
     const p = byId.get(id);
     if (!p || !p.variants[vi]) return;
     const found = items.find((x) => x.id === id && x.vi === vi);
-    if (found) found.qty = clampQty(found.qty + qty);
-    else items.push({ id, vi, code: p.variants[vi].code, color: p.variants[vi].color, qty: clampQty(qty) });
+    const added = clampQty(qty, minOf(p));
+    if (found) found.qty = clampQty(found.qty + added, minOf(p));
+    else items.push({ id, vi, code: p.variants[vi].code, color: p.variants[vi].color, qty: added });
     save();
     if (drawer.open) render();
     const v = p.variants[vi];
-    toast(`Añadido al carrito: <b>${esc(p.name)}</b>${v.color ? ' · ' + esc(v.color) : ''} (${qty.toLocaleString('es-PE')} u.)`);
+    toast(`Añadido al carrito: <b>${esc(p.name)}</b>${v.color ? ' · ' + esc(v.color) : ''} (${added.toLocaleString('es-PE')} u.${added > qty ? ', el pedido mínimo' : ''})`);
   }
 
   // --- Contador y aviso ------------------------------------------------------
@@ -121,9 +128,10 @@
         ${v.color || v.detail ? `<span class="cv-li-meta">${dot(v.color)}${esc([v.color, v.detail].filter(Boolean).join(' · '))}</span>` : ''}
         ${!v.color && p.colorsInPhoto ? '<span class="cv-li-meta"><span class="cv-photo-colors-dots" aria-hidden="true"></span>Color: a indicar (los de la foto)</span>' : ''}
         <div class="cv-li-row">
-          <label class="cv-li-qty"><span class="cv-sr">Cantidad de ${esc(p.name)}</span><input type="number" min="1" max="${MAX_QTY}" step="1" inputmode="numeric" value="${it.qty}" data-qty> <span aria-hidden="true">u.</span></label>
+          <label class="cv-li-qty"><span class="cv-sr">Cantidad de ${esc(p.name)}${p.minQty ? ` (mínimo ${p.minQty.toLocaleString('es-PE')})` : ''}</span><input type="number" min="${minOf(p)}" max="${MAX_QTY}" step="1" inputmode="numeric" value="${it.qty}" data-qty> <span aria-hidden="true">u.</span></label>
           <button type="button" class="cv-iconbtn cv-li-del" data-del aria-label="Quitar ${esc(p.name)} del carrito"><svg class="cv-ico"><use href="#cv-i-trash"/></svg></button>
         </div>
+        ${p.minQty ? `<span class="cv-li-min${raised.has(it) ? ' cv-li-min-warn" role="status' : ''}">Pedido mínimo: ${p.minQty.toLocaleString('es-PE')} u.${raised.has(it) ? ' Ajustamos la cantidad.' : ''}</span>` : ''}
         <span class="cv-li-price">${price}</span>
       </div>
     </li>`;
@@ -234,7 +242,9 @@
   inner.addEventListener('change', (e) => {
     if (!e.target.matches('[data-qty]')) return;
     const idx = +e.target.closest('[data-line]').dataset.line;
-    items[idx].qty = clampQty(e.target.value);
+    const min = minOf(byId.get(items[idx].id));
+    items[idx].qty = clampQty(e.target.value, min);
+    if ((parseInt(e.target.value, 10) || 0) < min) raised.add(items[idx]); else raised.delete(items[idx]);
     save(); render();
     $(`[data-line="${idx}"] [data-qty]`, inner).focus();
   });

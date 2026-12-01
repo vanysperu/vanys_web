@@ -9,7 +9,7 @@
   'use strict';
 
   const SOURCES = ['api/productos.php', 'api/cache/productos.json'];
-  const SCRIPTS = ['catalogo.js?v=8', 'carrito.js?v=6'];
+  const SCRIPTS = ['catalogo.js?v=10', 'carrito.js?v=7'];
 
   // Categorías del sistema → id corto del catálogo (lo usan los enlaces ?categoria=… de merchandising.html)
   // y orden en que se muestran. Una categoría nueva toma un id a partir de su nombre y va al final.
@@ -83,6 +83,8 @@
         ...specs,
         sublimable: /sublim/i.test([p.name, section, ...(p.colors || []).map((c) => c.name)].join(' ')),
         p100, p1000, priceVaries: false,
+        // Pedido mínimo (min_order_quantity del sistema): no se puede cotizar menos. null = sin mínimo.
+        minQty: Number.isInteger(p.min_qty) && p.min_qty > 1 ? p.min_qty : null,
         images, variants,
         colorsInPhoto: !!p.colors_from_photo,
         // Enlaces y carritos guardados con el id anterior de los lapiceros BEQ (#p=beq-pl002).
@@ -97,7 +99,7 @@
     products.forEach((p) => { delete p._i; });
     categories.forEach((c) => { c.count = products.filter((p) => p.category === c.id).length; delete c.order; });
 
-    return { generated: String(raw.generated || '').slice(0, 10), source: raw.source || 'sistema', categories, products, colorHex };
+    return { generated: String(raw.generated || '').slice(0, 10), source: raw.source || 'sistema', searchApi: raw.search_api === true, categories, products, colorHex };
   }
 
   async function load() {

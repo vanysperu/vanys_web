@@ -68,6 +68,21 @@ foreach (array_slice($in['items'], 0, 50) as $it) {
 }
 if (!$items) fail(400, 'El carrito está vacío.');
 
+// Pedido mínimo: el carrito ya no deja pedir menos, pero se revisa también aquí con la copia del catálogo
+// (cache/productos.json) por si alguien envía la solicitud sin pasar por la página.
+$catalog = is_file(cacheDir() . '/productos.json') ? json_decode((string)file_get_contents(cacheDir() . '/productos.json'), true) : null;
+$mins = [];
+foreach ((array)($catalog['products'] ?? []) as $p) {
+    $min = orderMin($p['min_qty'] ?? null);
+    if ($min !== null && isset($p['sku'])) $mins[strtoupper((string)$p['sku'])] = [$min, (string)($p['name'] ?? $p['sku'])];
+}
+foreach ($items as $line) {
+    [$min, $name] = $mins[strtoupper($line['sku'] ?? '')] ?? [null, ''];
+    if ($min !== null && $line['quantity'] < $min) {
+        fail(400, 'El pedido mínimo de "' . $name . '" es de ' . number_format($min, 0, '.', ',') . ' unidades. Ajusta la cantidad en tu carrito.');
+    }
+}
+
 // --- Envío -------------------------------------------------------------------
 try {
     [$status, $json] = callSystem($cfg, 'POST', '/api/public/quotation-request', [], ['client' => $client, 'items' => $items], 20);

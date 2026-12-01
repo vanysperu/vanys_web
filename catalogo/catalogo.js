@@ -91,11 +91,32 @@
     history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
   }
 
+  // --- Búsqueda en el sistema ---------------------------------------------------
+  // Con data.searchApi (busqueda_api en api/config.php) el texto lo busca el sistema a través de
+  // api/buscar.php, que devuelve los SKU que coinciden; aquí solo se cruzan con los productos ya cargados,
+  // así que categorías, conteos, orden y páginas siguen funcionando en el navegador. Mientras llega la
+  // respuesta, o si falla, se usa la búsqueda local.
+  const apiHits = new Map(); // texto → Set de SKU, o null si el sistema no respondió
+  const apiWaiting = () => data.searchApi && !!state.q && !apiHits.has(state.q);
+  function searchApi(q) {
+    if (!data.searchApi || !q || apiHits.has(q)) return;
+    fetch(`api/buscar.php?q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(9000) : undefined })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => (json && json.success && Array.isArray(json.skus) ? new Set(json.skus.map((s) => String(s).toUpperCase())) : null))
+      .catch(() => null)
+      .then((hits) => {
+        apiHits.set(q, hits);
+        if (apiHits.size > 80) apiHits.delete(apiHits.keys().next().value);
+        if (q === state.q) update();
+      });
+  }
+
   function filtered(ignoreCat) {
-    const terms = norm(state.q).split(/\s+/).filter(Boolean);
+    const hits = state.q ? apiHits.get(state.q) : null;
+    const terms = hits ? [] : norm(state.q).split(/\s+/).filter(Boolean);
     return products.filter((p) =>
       (ignoreCat || state.cat === 'all' || p.category === state.cat) &&
-      terms.every((t) => p.hay.includes(t)));
+      (hits ? hits.has(String(p.sku).toUpperCase()) : terms.every((t) => p.hay.includes(t))));
   }
   function sorted(list) {
     const price = (p) => (p.p100 == null ? Infinity : p.p100);
@@ -142,6 +163,14 @@
     if (always || window.scrollY > top) window.scrollTo({ top, behavior: smooth });
   }
 
+  // --- Pedido mínimo ----------------------------------------------------------
+  // p.minQty (min_order_quantity del sistema): no se puede cotizar menos. Las cantidades rápidas
+  // (100 u. / 1,000 u.) que quedan por debajo no se ofrecen, y "Otra" exige al menos el mínimo.
+  const minOf = (p) => p.minQty || 1;
+  const units = (n) => n.toLocaleString('es-PE');
+  const minText = (p) => `El pedido mínimo es de ${units(minOf(p))} unidades.`;
+  const minTag = (p) => (p.minQty ? `<p class="cv-min">Pedido mínimo <b>${units(p.minQty)} u.</b></p>` : '');
+
   // --- Render: tarjetas ------------------------------------------------------
   function priceBlock(p) {
     if (p.p100 == null && p.p1000 == null) return '<div class="cv-prices cv-prices-ask">Precio a consultar</div>';
@@ -174,6 +203,7 @@
         <h3 class="cv-card-title"><button type="button" data-open="${p.id}">${esc(p.name)}</button></h3>
         <p class="cv-codes">${codesLine(p)}</p>
         <div class="cv-swatches" ${colorTxt ? `title="${esc(colorTxt)}"` : ''}>${askPhoto(p) ? photoColorsTag : shownDots + extra}<span class="cv-sr">${esc(colorTxt)}</span></div>
+        ${minTag(p)}
         ${priceBlock(p)}
         <div class="cv-card-actions">
           <button type="button" class="cv-btn cv-btn-ghost" data-open="${p.id}">Ver ficha</button>
@@ -192,9 +222,12 @@
     current = sorted(filtered(false));
     const visible = current.slice(0, state.shown);
     grid.innerHTML = visible.map(card).join('');
-    emptyEl.hidden = current.length > 0;
+    // Sin resultados locales mientras el sistema aún busca: "Buscando…" en vez de "No encontramos".
+    const waiting = !current.length && apiWaiting();
+    emptyEl.hidden = current.length > 0 || waiting;
     const where = state.cat === 'all' ? 'en todo el catálogo' : `en ${esc(catLabel[state.cat])}`;
-    countEl.innerHTML = `<b>${current.length}</b> ${current.length === 1 ? 'producto' : 'productos'} ${where}${state.q ? ` para “${esc(state.q)}”` : ''}`;
+    countEl.innerHTML = waiting ? `Buscando “${esc(state.q)}”…`
+      : `<b>${current.length}</b> ${current.length === 1 ? 'producto' : 'productos'} ${where}${state.q ? ` para “${esc(state.q)}”` : ''}`;
     const rest = current.length - visible.length;
     moreEl.hidden = rest <= 0;
     moreBtn.textContent = autoLoad ? `Cargando más productos… (${rest})` : `Ver más productos (${rest})`;
@@ -225,15 +258,19 @@
     qClears.forEach((btn) => { btn.hidden = !v; });
   };
   setQ(state.q); sortEl.value = state.sort;
-  let t;
+  searchApi(state.q); // texto que llegó en el enlace (?q=…)
+  let t, tApi;
   qInputs.forEach((input, i) => {
     input.addEventListener('input', () => {
       setQ(input.value);
       clearTimeout(t);
+      clearTimeout(tApi);
       t = setTimeout(() => {
         state.q = input.value.trim(); state.shown = PAGE_SIZE; update();
         if (i === 1) toResults(); // desde la cabecera: muestra el inicio de los resultados nuevos
       }, 140);
+      // Al sistema solo cuando se deja de escribir un momento: menos búsquedas mientras se teclea.
+      tApi = setTimeout(() => searchApi(input.value.trim()), 350);
     });
     input.form.addEventListener('submit', (e) => { e.preventDefault(); input.blur(); toResults(true); });
     qClears[i].addEventListener('click', () => { setQ(''); state.q = ''; state.shown = PAGE_SIZE; update(); input.focus(); });
@@ -290,7 +327,7 @@
       const ref = v && (qty >= 1000 ? v.p1000 : qty >= 100 ? v.p100 : null);
       if (ref != null) lines.push(`• Precio de referencia: ${money(ref)} por unidad`);
     } else {
-      lines.push('• Cantidad: ');
+      lines.push(p.minQty ? `• Cantidad (mínimo ${units(p.minQty)} unidades): ` : '• Cantidad: ');
     }
     lines.push('Me gustaría personalizarlo con mi logo.');
     const link = productLink(p);
@@ -341,6 +378,7 @@
         <span class="cv-card-cat">${esc(catLabel[p.category])}${p.section ? ' · ' + esc(p.section) : ''}</span>
         <h2 id="cv-m-title">${esc(p.name)}</h2>
         <div class="cv-ids">${p.sku ? `<span>SKU <b>${esc(p.sku)}</b></span>` : ''}${v.code ? `<span>Código <b>${esc(v.code)}</b></span>` : ''}${p.sublimable ? '<span class="cv-badge">Sublimable</span>' : ''}</div>
+        ${minTag(p)}
         ${priceBox(v)}
         <p class="cv-pricenote">${v.p100 != null || v.p1000 != null ? 'Precios de referencia por unidad según la cantidad del pedido. El precio final se confirma en tu cotización.' : 'Este producto se cotiza a pedido.'}</p>
         ${many ? `<p class="cv-block-title">Elige color o variante</p>
@@ -354,12 +392,11 @@
           ${mState.added
             ? `<p class="cv-added" role="status"><svg class="cv-ico"><use href="#cv-i-check"/></svg> ${esc(mState.added)} <button type="button" class="cv-linkbtn" data-open-cart>Ver carrito</button></p>`
             : mState.hint ? `<p class="cv-hint" role="status">${many ? 'Elige el color arriba, la cantidad aquí' : 'Elige la cantidad'} y toca «Añadir al carrito».</p>` : ''}
-          <div class="cv-qty" role="radiogroup" aria-label="Cantidad a cotizar">
-            <span class="cv-qty-label">Cantidad</span>
-            <label><input type="radio" name="cv-qty" value="100" ${qty === '100' ? 'checked' : ''}><span>100 u.</span></label>
-            <label><input type="radio" name="cv-qty" value="1000" ${qty === '1000' ? 'checked' : ''}><span>1,000 u.</span></label>
+          <div class="cv-qty" role="radiogroup" aria-label="Cantidad a cotizar${p.minQty ? ` (mínimo ${units(p.minQty)} unidades)` : ''}">
+            <span class="cv-qty-label">Cantidad${p.minQty ? ` <small>· mín. ${units(p.minQty)}</small>` : ''}</span>
+            ${[100, 1000].filter((n) => n >= minOf(p)).map((n) => `<label><input type="radio" name="cv-qty" value="${n}" ${qty === String(n) ? 'checked' : ''}><span>${units(n)} u.</span></label>`).join('')}
             <label><input type="radio" name="cv-qty" value="other" ${qty === 'other' ? 'checked' : ''}><span>Otra</span></label>
-            ${qty === 'other' ? `<input class="cv-qty-other" id="cv-qty-n" type="number" min="1" step="1" inputmode="numeric" value="${mState.other || ''}" placeholder="Ej. 300" aria-label="Cantidad de unidades">` : ''}
+            ${qty === 'other' ? `<input class="cv-qty-other" id="cv-qty-n" type="number" min="${minOf(p)}" step="1" inputmode="numeric" value="${mState.other || ''}" placeholder="${p.minQty ? `Mín. ${units(p.minQty)}` : 'Ej. 300'}" aria-label="Cantidad de unidades">` : ''}
           </div>
           <div class="cv-cta">
             <button type="button" class="cv-btn cv-btn-primary cv-btn-cart" data-add-cart><svg class="cv-ico"><use href="#cv-i-cart"/></svg> Añadir al carrito</button>
@@ -379,7 +416,9 @@
     const p = byId.get(id);
     if (!p) return;
     lastFocus = document.activeElement;
-    mState = { p, vi: 0, img: 0, qty: '100', other: '', hint, added: '' };
+    // Con un mínimo mayor que 100 se parte de "Otra" con el mínimo ya escrito.
+    const over = minOf(p) > 100;
+    mState = { p, vi: 0, img: 0, qty: over ? 'other' : '100', other: over ? String(minOf(p)) : '', hint, added: '' };
     renderModal();
     if (!modal.open) {
       if (typeof modal.showModal === 'function') modal.showModal(); else modal.setAttribute('open', '');
@@ -411,10 +450,18 @@
       $(`[data-v="${mState.vi}"]`, inner).focus();
       return;
     }
+    // WhatsApp con una cantidad escrita menor que el mínimo: no se abre (vacía sí: el cliente la escribe allí).
+    if (t.closest('#cv-m-wa') && mState.qty === 'other') {
+      const n = parseInt(mState.other || '0', 10);
+      if (n && n < minOf(mState.p)) { e.preventDefault(); const field = $('#cv-qty-n', inner); field.setCustomValidity(minText(mState.p)); field.reportValidity(); field.focus(); return; }
+    }
     if (t.closest('[data-add-cart]')) {
       const qty = mState.qty === 'other' ? parseInt(mState.other || '0', 10) : +mState.qty;
       const field = $('#cv-qty-n', inner);
-      if (!(qty >= 1)) { field.setCustomValidity('Escribe cuántas unidades necesitas.'); field.reportValidity(); field.focus(); return; }
+      if (!(qty >= minOf(mState.p))) {
+        field.setCustomValidity(qty >= 1 && mState.p.minQty ? minText(mState.p) : mState.p.minQty ? `Escribe cuántas unidades necesitas. ${minText(mState.p)}` : 'Escribe cuántas unidades necesitas.');
+        field.reportValidity(); field.focus(); return;
+      }
       const v = mState.p.variants[mState.vi];
       window.VanysCarrito.add(mState.p.id, mState.vi, qty);
       mState.hint = false;
@@ -460,8 +507,8 @@
     const a = e.target.closest('[data-add]');
     if (!a) return;
     const p = byId.get(a.dataset.add);
-    // Un solo color/código: se añade directo (100 u.). Varios: se abre la ficha para elegir.
-    if (p.variants.length === 1) window.VanysCarrito.add(p.id, 0, 100);
+    // Un solo color/código: se añade directo (100 u., o el pedido mínimo si es mayor). Varios: se abre la ficha.
+    if (p.variants.length === 1) window.VanysCarrito.add(p.id, 0, Math.max(100, minOf(p)));
     else openProduct(p.id, true, true);
   });
   function fromHash() {
